@@ -1,0 +1,37 @@
+// Central configuration, read once from environment variables.
+
+function parseContacts(raw) {
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) throw new Error('not an array');
+    return list.filter((c) => c && c.name && c.phone);
+  } catch (err) {
+    console.error(`ESCALATION_CONTACTS is not valid JSON: ${err.message}`);
+    return [];
+  }
+}
+
+export function loadConfig(env = process.env) {
+  return {
+    port: Number(env.PORT || 8080),
+    publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
+    twilio: {
+      accountSid: env.TWILIO_ACCOUNT_SID || '',
+      authToken: env.TWILIO_AUTH_TOKEN || '',
+      phoneNumber: env.TWILIO_PHONE_NUMBER || '',
+      validateSignatures: env.VALIDATE_TWILIO !== 'false',
+    },
+    llmMode: env.LLM_MODE || (env.ANTHROPIC_API_KEY ? 'claude' : 'mock'),
+    anthropicApiKey: env.ANTHROPIC_API_KEY || '',
+    model: env.CLAUDE_MODEL || 'claude-sonnet-5-5',
+    contacts: parseContacts(env.ESCALATION_CONTACTS),
+    incidentApiKey: env.INCIDENT_API_KEY || '',
+    demoPasscode: env.DEMO_PASSCODE || '',
+    voice: {
+      ttsProvider: env.TTS_PROVIDER || 'ElevenLabs',
+      ttsVoice: env.TTS_VOICE || 'UgBBYS2sOqTuMpoF3BR0',
+      sttProvider: env.STT_PROVIDER || 'Deepgram',
+    },
+  };
+}

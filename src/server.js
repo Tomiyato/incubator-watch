@@ -1,0 +1,193 @@
+import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { loadConfig } from './config.js';
+import { IncidentStore, makeIncident, SCENARIOS } from './incidents.js';
+import { Escalator } from './escalation.js';
+import { createLLM } from './llm.js';
+import { CallSession } from './session.js';
+import { greetingFor, inboundGreeting } from './prompt.js';
+import { relayTwiml, sayTwiml, makePlaceCall, signatureValid } from './twilio.js';
+import { DASHBOARD_HTML } from './dashboard.js';
+
+const E164 = /^\+[1-9]\d{7,14}$/;
+
+export function createApp(config = loadConfig(), overrides = {}) {
+  const store = overrides.store || new IncidentStore();
+  const llm = overrides.llm || createLLM(config);
+  const placeCall = overrides.placeCall || makePlaceCall(config);
+  const escalator = new Escalator({ store, contacts: config.contacts, placeCall });
+  const limiter = new RateLimiter({ perIp: 3, global: 30, windowMs: 60 * 60 * 1000 });
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      await route(req, res);
+    } catch (err) {
+      console.error('request failed:', err);
+      send(res, 500, { error: 'internal error' });
+    }
+  });
+
+  async function route(req, res) {
+    const url = new URL(req.url, 'http://x');
+    const path = url.pathname;
+
+    if (req.method === 'GET' && path === '/') return html(res, DASHBOARD_HTML);
+    if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true, llm: config.llmMode });
+    if (req.method === 'GET' && path === '/api/incidents') return send(res, 200, store.list().map(publicIncident));
+
+    // Alarm side: an incubator controller or the simulator raises an incident.
+    if (req.method === 'POST' && path === '/api/incidents') {
+      if (!secretOk(req.headers['x-api-key'], config.incidentApiKey)) return send(res, 401, { error: 'bad api key' });
+      const body = await readJson(req);
+      if (body.scenario && !SCENARIOS[body.scenario]) return send(res, 400, { error: 'unknown scenario', allowed: Object.keys(SCENARIOS) });
+      const incident = store.add(makeIncident({ scenario: body.scenario, incubatorId: body.incubatorId }));
+      await escalator.start(incident);
+      return send(res, 201, publicIncident(incident));
+    }
+
+    // Public "call me" trigger for judges. Guarded by a passcode and rate limits.
+    if (req.method === 'POST' && path === '/api/demo/call') {
+      const body = await readJson(req);
+      if (!config.demoPasscode || !secretOk(body.passcode, config.demoPasscode)) return send(res, 401, { error: 'wrong passcode' });
+      if (!E164.test(String(body.to || ''))) return send(res, 400, { error: 'phone must be E.164, e.g. +14155550123' });
+      if (body.scenario && !SCENARIOS[body.scenario]) return send(res, 400, { error: 'unknown scenario' });
+      const ip = req.socket.remoteAddress || 'unknown';
+      if (!limiter.take(ip)) return send(res, 429, { error: 'rate limit: try again later' });
+      const incident = store.add(makeIncident({ scenario: body.scenario || 'temp_drop' }));
+      await escalator.start(incident, { contacts: [{ name: 'there', role: 'demo guest', phone: body.to }] });
+      return send(res, 201, publicIncident(incident));
+    }
+
+    // Twilio webhooks (form-encoded, signed).
+    if (req.method === 'POST' && (path === '/twiml/outbound' || path === '/twiml/inbound' || path === '/twilio/status')) {
+      const params = await readForm(req);
+      const fullUrl = config.publicUrl + req.url;
+      if (!signatureValid({ config, url: fullUrl, params, signature: req.headers['x-twilio-signature'] })) {
+        return send(res, 403, { error: 'invalid twilio signature' });
+      }
+      if (path === '/twilio/status') {
+        await escalator.onCallStatus(url.searchParams.get('incidentId'), params.CallSid, params.CallStatus);
+        return send(res, 204, null);
+      }
+      if (path === '/twiml/outbound') {
+        const incident = store.get(url.searchParams.get('incidentId'));
+        const idx = Number(url.searchParams.get('idx') || 0);
+        const contact = incident && escalator.chain(incident)[idx];
+        if (!incident || !contact) return xml(res, sayTwiml('This alarm is no longer active. Goodbye.'));
+        return xml(res, relayTwiml({ config, greeting: greetingFor(incident, contact), params: { incidentId: incident.id, idx, direction: 'outbound' } }));
+      }
+      const incident = store.latestOpen();
+      return xml(res, relayTwiml({ config, greeting: inboundGreeting(incident), params: { incidentId: incident?.id || '', direction: 'inbound' } }));
+    }
+
+    send(res, 404, { error: 'not found' });
+  }
+
+  // ConversationRelay WebSocket.
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    if (new URL(req.url, 'http://x').pathname !== '/ws') return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  });
+
+  wss.on('connection', (ws) => {
+    const session = new CallSession({
+      llm,
+      store,
+      escalator,
+      send: (m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)),
+      resolveIncident: (p) => {
+        const incident = store.get(p.incidentId) || store.latestOpen();
+        const direction = p.direction === 'inbound' ? 'inbound' : 'outbound';
+        const contact = incident ? escalator.chain(incident)[Number(p.idx || 0)] || null : null;
+        return { incident, contact, direction };
+      },
+    });
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+      session.onMessage(msg).catch((err) => console.error('session error:', err));
+    });
+    ws.on('close', () => session.onClose());
+  });
+
+  return { server, store, escalator, config };
+}
+
+// ---- helpers ----------------------------------------------------------------
+
+function publicIncident(i) {
+  const { id, scenario, incubatorId, title, severity, value, status, ackBy, startedAt, log, calls } = i;
+  return { id, scenario, incubatorId, title, severity, value, status, ackBy, startedAt, log, calls: calls.map((c) => ({ contact: c.contact, status: c.status })) };
+}
+
+function secretOk(given, expected) {
+  if (!given || !expected) return false;
+  const a = Buffer.from(String(given));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 64 * 1024) throw new Error('body too large');
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+async function readJson(req) {
+  const raw = await readBody(req);
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+async function readForm(req) {
+  return Object.fromEntries(new URLSearchParams(await readBody(req)));
+}
+
+function send(res, status, obj) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(obj === null ? '' : JSON.stringify(obj));
+}
+function xml(res, body) {
+  res.writeHead(200, { 'content-type': 'text/xml' });
+  res.end(body);
+}
+function html(res, body) {
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(body);
+}
+
+class RateLimiter {
+  constructor({ perIp, global, windowMs }) {
+    Object.assign(this, { perIp, global, windowMs, hits: [] });
+  }
+  take(ip, now = Date.now()) {
+    this.hits = this.hits.filter((h) => now - h.at < this.windowMs);
+    if (this.hits.length >= this.global) return false;
+    if (this.hits.filter((h) => h.ip === ip).length >= this.perIp) return false;
+    this.hits.push({ ip, at: now });
+    return true;
+  }
+}
+
+// ---- entrypoint -------------------------------------------------------------
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const config = loadConfig();
+  const { server } = createApp(config);
+  server.listen(config.port, () => {
+    console.log(`Incubator Watch on :${config.port}  llm=${config.llmMode}  contacts=${config.contacts.length}`);
+    if (!config.publicUrl) console.log('PUBLIC_URL not set: Twilio calls are dry-run only.');
+  });
+}

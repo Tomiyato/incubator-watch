@@ -1,0 +1,112 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocket } from 'ws';
+import { createApp } from '../src/server.js';
+import { loadConfig } from '../src/config.js';
+import { MockLLM } from '../src/llm.js';
+
+let app, base, wsBase;
+const placed = [];
+
+before(async () => {
+  const config = loadConfig({
+    PUBLIC_URL: 'https://example.test',
+    LLM_MODE: 'mock',
+    VALIDATE_TWILIO: 'false',
+    INCIDENT_API_KEY: 'k',
+    DEMO_PASSCODE: 'pc',
+    ESCALATION_CONTACTS: JSON.stringify([
+      { name: 'Aigerim', role: 'embryologist on duty', phone: '+15550000001' },
+      { name: 'Marat', role: 'lab head', phone: '+15550000002' },
+    ]),
+  });
+  app = createApp(config, {
+    llm: new MockLLM(),
+    placeCall: async ({ contact }) => {
+      placed.push(contact.phone);
+      return `CA${placed.length}`;
+    },
+  });
+  await new Promise((r) => app.server.listen(0, r));
+  const port = app.server.address().port;
+  base = `http://127.0.0.1:${port}`;
+  wsBase = `ws://127.0.0.1:${port}/ws`;
+});
+after(() => app.server.close());
+
+const post = (path, body, headers = {}) =>
+  fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+test('health and dashboard are served', async () => {
+  assert.equal((await fetch(base + '/health')).status, 200);
+  assert.match(await (await fetch(base + '/')).text(), /Incubator Watch/);
+});
+
+test('POST /api/incidents requires the api key', async () => {
+  assert.equal((await post('/api/incidents', {})).status, 401);
+  const ok = await post('/api/incidents', { scenario: 'co2_high' }, { 'x-api-key': 'k' });
+  assert.equal(ok.status, 201);
+  assert.equal(placed.at(-1), '+15550000001');
+});
+
+test('unknown scenario is rejected', async () => {
+  assert.equal((await post('/api/incidents', { scenario: 'nope' }, { 'x-api-key': 'k' })).status, 400);
+});
+
+test('demo call checks passcode and phone format', async () => {
+  assert.equal((await post('/api/demo/call', { to: '+14155550123', passcode: 'bad' })).status, 401);
+  assert.equal((await post('/api/demo/call', { to: '4155550123', passcode: 'pc' })).status, 400);
+  const ok = await post('/api/demo/call', { to: '+14155550123', passcode: 'pc' });
+  assert.equal(ok.status, 201);
+  assert.equal(placed.at(-1), '+14155550123');
+});
+
+test('demo call is rate limited per IP', async () => {
+  const codes = [];
+  for (let i = 0; i < 5; i++) codes.push((await post('/api/demo/call', { to: '+14155550123', passcode: 'pc' })).status);
+  assert.ok(codes.includes(429), `expected a 429 in ${codes}`);
+});
+
+test('outbound TwiML connects ConversationRelay with the incident', async () => {
+  const created = await (await post('/api/incidents', {}, { 'x-api-key': 'k' })).json();
+  const res = await fetch(`${base}/twiml/outbound?incidentId=${created.id}&idx=0`, { method: 'POST', body: '' });
+  const xml = await res.text();
+  assert.match(xml, /<ConversationRelay /);
+  assert.match(xml, /url="wss:\/\/example\.test\/ws"/);
+  assert.match(xml, new RegExp(`name="incidentId" value="${created.id}"`));
+  assert.match(xml, /interruptible="true"/);
+});
+
+test('Twilio webhooks reject bad signatures when validation is on', async () => {
+  const strict = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', TWILIO_AUTH_TOKEN: 't' }), { llm: new MockLLM() });
+  await new Promise((r) => strict.server.listen(0, r));
+  const res = await fetch(`http://127.0.0.1:${strict.server.address().port}/twiml/inbound`, { method: 'POST', body: '' });
+  assert.equal(res.status, 403);
+  strict.server.close();
+});
+
+test('status callback escalates after no-answer', async () => {
+  const before = placed.length;
+  const inc = await (await post('/api/incidents', {}, { 'x-api-key': 'k' })).json();
+  const sid = `CA${placed.length}`;
+  const form = new URLSearchParams({ CallSid: sid, CallStatus: 'no-answer' });
+  const res = await fetch(`${base}/twilio/status?incidentId=${inc.id}`, { method: 'POST', body: form });
+  assert.equal(res.status, 204);
+  assert.equal(placed.length, before + 2);
+  assert.equal(placed.at(-1), '+15550000002');
+});
+
+test('WebSocket: full ConversationRelay exchange', async () => {
+  const inc = await (await post('/api/incidents', {}, { 'x-api-key': 'k' })).json();
+  const ws = new WebSocket(wsBase);
+  const got = [];
+  ws.on('message', (d) => got.push(JSON.parse(d.toString())));
+  await new Promise((r) => ws.on('open', r));
+  ws.send(JSON.stringify({ type: 'setup', callSid: 'CAws', customParameters: { incidentId: inc.id, idx: '0', direction: 'outbound' } }));
+  ws.send(JSON.stringify({ type: 'prompt', voicePrompt: "Yes, I'm Dana, taking it", lang: 'en-US', last: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  ws.close();
+  const spoken = got.filter((m) => m.type === 'text').map((m) => m.token).join('');
+  assert.match(spoken, /Thank you Dana/);
+  assert.equal(app.store.get(inc.id).ackBy, 'Dana');
+});

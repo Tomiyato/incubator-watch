@@ -1,0 +1,42 @@
+# Architecture
+
+## Components
+
+| File | Role |
+|---|---|
+| `src/server.js` | HTTP routes, Twilio webhook checks, ConversationRelay WebSocket |
+| `src/twilio.js` | TwiML builder, outbound `calls.create`, signature validation |
+| `src/session.js` | One live call: protocol handling, turn loop, tool loop, barge-in |
+| `src/llm.js` | `ClaudeLLM` (streaming) and `MockLLM` (offline, rule-based) behind one interface |
+| `src/tools.js` | Tool schemas and executors |
+| `src/escalation.js` | Call chain state machine |
+| `src/incidents.js` | Incident model, synthetic scenarios, thresholds, store |
+| `src/prompt.js` | System prompt and spoken greetings |
+
+`CallSession` knows nothing about sockets: it takes parsed messages and a `send` function. That is why the same code runs behind Twilio, in the terminal (`scripts/chat-cli.js`) and in tests.
+
+## Outbound call flow
+
+1. An alarm arrives at `POST /api/incidents`. The server creates an incident and `Escalator.start()` calls contact 0 with `calls.create`, pointing `url` at `/twiml/outbound` and `statusCallback` at `/twilio/status`.
+2. When the person answers, Twilio fetches `/twiml/outbound`. The server returns `<Connect><ConversationRelay …>` with the spoken greeting and the incident id as a custom parameter.
+3. ConversationRelay opens `WS /ws` and sends `setup`. The session looks up the incident and contact.
+4. Each caller utterance arrives as `prompt`. The session sends it to Claude with the tool list, streaming. Text deltas are forwarded as `{type:"text", token, last:false}` so TTS starts immediately. Tool calls run between model rounds (up to 5). The turn ends with `{type:"text", token:"", last:true}`.
+5. `end_call` sets a flag, and after the final token the session sends `{type:"end"}`.
+6. Twilio posts call status to `/twilio/status`. A no-answer, busy, failed, or a `completed` call on an unacknowledged incident makes the escalator call the next contact.
+
+## Barge-in
+
+- ConversationRelay sends `interrupt` with `utteranceUntilInterrupt`. The session aborts the in-flight model request and rewrites the last assistant message to the heard portion plus a marker, so the model does not assume the caller heard everything.
+- If a new `prompt` arrives while a turn is still running, the old turn is aborted and a turn counter makes sure the stale turn can no longer emit speech.
+
+## Escalation rules
+
+- Only the status of the most recent call can advance the chain; late callbacks from earlier calls are ignored.
+- Acknowledgement sets the incident to `acknowledged`, after which no further advancing happens, including when the acknowledged call later completes.
+- If placing a call throws, the chain moves on. If it runs out, the incident is `unreached`.
+
+## Security
+
+- Twilio webhooks are verified with `X-Twilio-Signature` unless `VALIDATE_TWILIO=false`.
+- `POST /api/incidents` needs `x-api-key`. The public demo trigger needs a passcode, validates E.164 numbers, and is limited to 3 calls per IP and 30 in total per hour, so it cannot be used to spam arbitrary numbers.
+- The prompt and tools only expose pseudonymous cohort codes and synthetic readings.
