@@ -17,7 +17,13 @@ export function createApp(config = loadConfig(), overrides = {}) {
   const store = overrides.store || new IncidentStore();
   const llm = overrides.llm || createLLM(config);
   const placeCall = overrides.placeCall || makePlaceCall(config);
-  const escalator = new Escalator({ store, contacts: config.contacts, placeCall });
+  const escalator = new Escalator({
+    store,
+    contacts: config.contacts,
+    placeCall,
+    rounds: config.escalationRounds,
+    retryDelayMs: config.retryDelayMs,
+  });
   const limiter = new RateLimiter({ perIp: 3, global: 30, windowMs: 60 * 60 * 1000 });
 
   const server = http.createServer(async (req, res) => {
@@ -56,7 +62,7 @@ export function createApp(config = loadConfig(), overrides = {}) {
       const ip = req.socket.remoteAddress || 'unknown';
       if (!limiter.take(ip)) return send(res, 429, { error: 'rate limit: try again later' });
       const incident = store.add(makeIncident({ scenario: body.scenario || 'temp_drop' }));
-      await escalator.start(incident, { contacts: [{ name: 'there', role: 'demo guest', phone: body.to }] });
+      await escalator.start(incident, { contacts: [{ name: 'there', role: 'demo guest', phone: body.to }], rounds: 1 });
       return send(res, 201, publicIncident(incident));
     }
 
@@ -94,6 +100,7 @@ export function createApp(config = loadConfig(), overrides = {}) {
 
   wss.on('connection', (ws) => {
     const session = new CallSession({
+      timeoutMs: config.llmTimeoutMs,
       llm,
       store,
       escalator,

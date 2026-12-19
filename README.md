@@ -24,7 +24,9 @@ If Aigerim does not pick up, hangs up without taking it, or says she cannot, the
 - **Real conversation.** Twilio **ConversationRelay** handles speech-to-text, text-to-speech and turn-taking. Claude streams the reply; tokens go to TTS as they arrive, so the agent starts speaking before the sentence is finished.
 - **Barge-in.** The caller can interrupt at any time. The running turn is cancelled, and the conversation history keeps only what the caller actually heard.
 - **Tools the agent can call:** `get_incident`, `get_recent_readings`, `list_affected_cohorts`, `acknowledge`, `escalate`, `log_note`, `end_call`.
-- **Escalation chain** driven by Twilio call-status callbacks (no answer, busy, failed, or hang-up without acknowledging).
+- **Escalation chain** driven by Twilio call-status callbacks (no answer, busy, failed, or hang-up without acknowledging). If the whole chain fails, it waits and walks it again (`ESCALATION_ROUNDS`), and only then marks the incident unreached.
+- **Never silent.** A slow or failing model gets a spoken fallback (and a keypad hint) instead of dead air. Model text is cleaned for speech (no markdown, symbols or emoji).
+- **Live transcript** of caller and agent lines in the dashboard incident log.
 - **Keypad fallback** for noisy rooms: press 1 to take the incident, 2 to escalate.
 - **Inbound line.** Call the number to hear about the latest open incident.
 - **Safety rails in the prompt and tools.** The agent relays facts. It never ranks, picks, or advises on embryos, and gives no clinical judgement. Cohorts are pseudonymous codes.
@@ -34,6 +36,8 @@ If Aigerim does not pick up, hangs up without taking it, or says she cannot, the
 Four synthetic scenarios: `temp_drop`, `co2_high`, `camera_gap`, `power_loss`.
 
 ## Architecture
+
+![Architecture diagram](docs/architecture.svg)
 
 ```
  incubator / simulator ──POST /api/incidents──▶ ┌──────────────────────────┐
@@ -62,7 +66,7 @@ Requires Node.js 22+.
 
 ```sh
 npm install
-npm test                 # 28 tests, no network or keys needed
+npm test                 # 36 tests, no network or keys needed
 npm run chat             # talk to the agent in your terminal (mock LLM if no API key)
 ```
 
@@ -78,6 +82,10 @@ npm run chat             # talk to the agent in your terminal (mock LLM if no AP
 npm run simulate -- temp_drop INC-03
 ```
 
+### Deploying
+
+A `Dockerfile` is included (`docker build -t incubator-watch . && docker run -p 8080:8080 --env-file .env incubator-watch`). Any host with WebSocket support and a stable https URL works (Fly.io, Render, Railway, a VM). Judges must be able to reach it until judging ends, so prefer a real host over a laptop tunnel for the submission.
+
 ### Endpoints
 
 | Route | Purpose |
@@ -91,13 +99,14 @@ npm run simulate -- temp_drop INC-03
 
 ## Tests
 
-`npm test` covers the escalation chain (no-answer, hang-up, stale callbacks, exhaustion, placement failure), the session (acknowledge, tools, refusal, barge-in, superseded turns, keypad), and the HTTP and WebSocket server (auth, rate limit, signature check, TwiML, a full socket exchange). The Claude and Twilio network paths are not exercised by the test suite; they sit behind `ClaudeLLM` and `makePlaceCall` and need real credentials.
+`npm test` covers the escalation chain (no-answer, hang-up, stale callbacks, exhaustion, retry rounds, placement failure), the session (acknowledge, tools, refusal, barge-in, superseded turns, keypad, slow-model and error fallbacks, speech cleaning, transcript), and the HTTP and WebSocket server (auth, rate limit, signature check, TwiML, a full socket exchange). The Claude and Twilio network paths are not exercised by the test suite; they sit behind `ClaudeLLM` and `makePlaceCall` and need real credentials.
 
 ## Limits and honesty
 
 - Synthetic data and teaching thresholds. Not validated, not a medical device, not for clinical use.
 - Incidents are stored in memory and are lost on restart. A real deployment needs a database.
 - One call per incident is followed at a time; a production system would add on-call schedules and acknowledgement timeouts.
+- English only for now. ConversationRelay supports other languages, so Russian and Kazakh are a natural next step for labs in Kazakhstan.
 
 ## Background
 

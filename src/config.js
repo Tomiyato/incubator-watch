@@ -26,6 +26,9 @@ export function loadConfig(env = process.env) {
     anthropicApiKey: env.ANTHROPIC_API_KEY || '',
     model: env.CLAUDE_MODEL || 'claude-sonnet-5-5',
     contacts: parseContacts(env.ESCALATION_CONTACTS),
+    escalationRounds: Math.max(1, Number(env.ESCALATION_ROUNDS || 2)),
+    retryDelayMs: Number(env.ESCALATION_RETRY_DELAY_MS || 120_000),
+    llmTimeoutMs: Number(env.LLM_TIMEOUT_MS || 20_000),
     incidentApiKey: env.INCIDENT_API_KEY || '',
     demoPasscode: env.DEMO_PASSCODE || '',
     voice: {

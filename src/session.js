@@ -2,15 +2,29 @@
 // it receives parsed messages through onMessage() and emits outbound messages through send().
 import { TOOL_DEFS, runTool } from './tools.js';
 import { systemPrompt, greetingFor, inboundGreeting } from './prompt.js';
+import { cleanForSpeech } from './speech.js';
 
 const MAX_TOOL_ROUNDS = 5;
+const SLOW_REPLY = 'Sorry, that took too long on my side. Please say that again.';
+const ERROR_REPLY = 'Sorry, I had a problem on my side. Please say that again, or press 1 to take the incident, or 2 to pass it on.';
 
 export class CallSession {
-  constructor({ llm, store, escalator, send, resolveIncident }) {
+  constructor({ llm, store, escalator, send, resolveIncident, timeoutMs = 20_000 }) {
     this.llm = llm;
     this.store = store;
     this.escalator = escalator;
-    this.send = send;
+    this.rawSend = send;
+    this.timeoutMs = timeoutMs;
+    this.turnText = '';
+    // Every spoken token passes through the sanitiser and is also collected for the transcript.
+    this.send = (m) => {
+      if (m.type === 'text' && m.token) {
+        const token = cleanForSpeech(m.token);
+        this.turnText += token;
+        return this.rawSend({ ...m, token });
+      }
+      return this.rawSend(m);
+    };
     this.resolveIncident = resolveIncident; // (customParameters) -> {incident, contact, direction}
     this.messages = [];
     this.incident = null;
@@ -73,14 +87,40 @@ export class CallSession {
     const { signal } = this.abort;
 
     this.messages.push({ role: 'user', content: text });
+    this.turnText = '';
+    if (this.incident) this.store.log(this.incident.id, `Caller: ${text.slice(0, 300)}`);
+
+    // A slow model must not leave the caller in silence.
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      this.abort?.abort();
+    }, this.timeoutMs);
+    timer.unref?.();
+
     try {
       await this.#runTurn(signal, myTurn);
     } catch (err) {
-      if (signal.aborted || err?.name === 'AbortError' || err?.name === 'APIUserAbortError') return;
-      console.error('turn failed:', err);
-      if (myTurn === this.turnId) {
-        this.send({ type: 'text', token: 'Sorry, I had a problem on my side. Please say that again.', last: true });
-      }
+      const aborted = signal.aborted || err?.name === 'AbortError' || err?.name === 'APIUserAbortError';
+      if (aborted && !timedOut) return; // barge-in or a newer utterance
+      if (!aborted) console.error('turn failed:', err);
+      this.#dropUnansweredUserTurn();
+      if (myTurn === this.turnId) this.send({ type: 'text', token: timedOut ? SLOW_REPLY : ERROR_REPLY, last: true });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // After a failed turn, remove the dangling user message so the next one keeps the roles alternating.
+  #dropUnansweredUserTurn() {
+    const last = this.messages[this.messages.length - 1];
+    if (last?.role === 'user') this.messages.pop();
+    // A tool_use without a result would be rejected by the API; drop that assistant turn too.
+    const tail = this.messages[this.messages.length - 1];
+    if (tail?.role === 'assistant' && Array.isArray(tail.content) && tail.content.some((b) => b.type === 'tool_use')) {
+      this.messages.pop();
+      const prev = this.messages[this.messages.length - 1];
+      if (prev?.role === 'user' && typeof prev.content === 'string') this.messages.pop();
     }
   }
 
@@ -118,6 +158,7 @@ export class CallSession {
 
     if (!live()) return;
     this.send({ type: 'text', token: '', last: true });
+    if (this.incident && this.turnText.trim()) this.store.log(this.incident.id, `Agent: ${this.turnText.trim().slice(0, 300)}`);
     if (this.endAfterSpeech) this.send({ type: 'end' });
   }
 }

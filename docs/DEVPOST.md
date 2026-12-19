@@ -14,6 +14,8 @@
 
 **What makes it different.** It is not a support bot. It is a duty line with an outcome: a named human owns the incident. It is deliberately boundaried: the agent will not rank, select, or advise on embryos, and says so when asked.
 
+**Reliability details.** If nobody in the chain answers, it waits and runs the whole chain again before declaring the incident unreached. A slow or failing model never leaves dead air: the caller hears a fallback and a keypad hint. Every call has a live transcript on the dashboard.
+
 **What we learned / challenges.** Making interruptions safe (stale turns must never speak), and deciding which Twilio call status counts as "nobody took it".
 
 **New vs existing work.** The voice agent, escalation, and everything in this repository were written during the submission period. It builds on domain ideas from my earlier IVF lab projects (embryort, second-look), which share no code with it.

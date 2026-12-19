@@ -16,6 +16,7 @@ export const DASHBOARD_HTML = `<!doctype html>
   .inc{border-left:4px solid var(--warn)}.inc.acknowledged{border-color:var(--ok)}.inc.unreached{border-color:var(--bad)}
   .badge{font-size:.75rem;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute);margin-left:6px}
   ul{margin:8px 0 0;padding-left:18px;color:var(--mute);font-size:.9rem}
+  li.caller{color:var(--ink)}li.agent{color:var(--acc)}
   #msg{margin-top:10px;font-size:.9rem}.err{color:var(--bad)}.good{color:var(--ok)}
   small{color:var(--mute)}
 </style></head><body><main>
@@ -52,7 +53,9 @@ async function refresh(){
   const r = await fetch('/api/incidents'); const items = await r.json();
   $('list').innerHTML = items.length ? items.map(i => '<div class="card inc '+i.status+'"><strong>'+i.incubatorId+' · '+i.title+'</strong>'
     +'<span class="badge">'+i.status+(i.ackBy?' by '+i.ackBy:'')+'</span><span class="badge">'+i.severity+'</span>'
-    +'<ul>'+i.log.map(l=>'<li>'+fmt(l.at)+' — '+l.text.replace(/</g,'&lt;')+'</li>').join('')+'</ul></div>').join('') : '<small>No incidents yet.</small>';
+    +'<ul>'+i.log.map(l=>{const t=l.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+      const cls=t.startsWith('Caller:')?'caller':t.startsWith('Agent:')?'agent':'';
+      return '<li class="'+cls+'">'+fmt(l.at)+' — '+t+'</li>';}).join('')+'</ul></div>').join('') : '<small>No incidents yet.</small>';
 }
 $('f').addEventListener('submit', async (e) => {
   e.preventDefault(); $('go').disabled = true; $('msg').textContent = 'Placing call…'; $('msg').className = '';
