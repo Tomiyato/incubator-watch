@@ -22,6 +22,16 @@ export function loadConfig(env = process.env) {
       phoneNumber: env.TWILIO_PHONE_NUMBER || '',
       validateSignatures: env.VALIDATE_TWILIO !== 'false',
     },
+    // "mediastream": Twilio Media Streams + Deepgram. Works on a free Twilio trial account.
+    // "conversationrelay": Twilio ConversationRelay. Needs an upgraded (paid) Twilio account.
+    transport: env.TRANSPORT === 'conversationrelay' ? 'conversationrelay' : 'mediastream',
+    deepgram: {
+      apiKey: env.DEEPGRAM_API_KEY || '',
+      sttModel: env.DEEPGRAM_STT_MODEL || 'nova-3',
+      ttsModel: env.DEEPGRAM_TTS_MODEL || 'aura-2-thalia-en',
+    },
+    // When someone calls in and nothing is open, raise a simulated alarm so there is always something to talk about.
+    autoDemoIncident: env.AUTO_DEMO_INCIDENT !== 'false',
     llmMode: env.LLM_MODE || (env.ANTHROPIC_API_KEY ? 'claude' : 'mock'),
     anthropicApiKey: env.ANTHROPIC_API_KEY || '',
     model: env.CLAUDE_MODEL || 'claude-sonnet-5-5',

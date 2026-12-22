@@ -35,6 +35,7 @@ export class CallSession {
     this.abort = null;
     this.turnId = 0;
     this.endAfterSpeech = false;
+    this.turnRunning = false;
   }
 
   async onMessage(msg) {
@@ -71,23 +72,40 @@ export class CallSession {
   }
 
   #interrupted(heard) {
+    const wasSpeaking = this.turnRunning;
     this.abort?.abort();
-    // Keep history honest: the caller only heard part of the last reply.
+    this.#repairHistory();
+    const note = heard ? `${heard} [caller interrupted]` : '[caller interrupted before hearing this]';
     const last = this.messages[this.messages.length - 1];
-    if (last?.role === 'assistant' && heard) {
-      last.content = [{ type: 'text', text: `${heard} [caller interrupted]` }];
+    if (wasSpeaking && last?.role === 'user') {
+      // The reply was cut off mid-generation, so it never reached history. Record what was heard.
+      this.messages.push({ role: 'assistant', content: [{ type: 'text', text: note }] });
+    } else if (last?.role === 'assistant') {
+      // Keep history honest: the caller only heard part of the last reply.
+      last.content = [{ type: 'text', text: note }];
+    }
+  }
+
+  // An aborted turn can leave an assistant tool_use with no tool_result after it. The API rejects
+  // that history, so drop the dangling call (and the user message it answered, which is re-asked).
+  #repairHistory() {
+    const tail = this.messages[this.messages.length - 1];
+    if (tail?.role === 'assistant' && Array.isArray(tail.content) && tail.content.some((b) => b.type === 'tool_use')) {
+      this.messages.pop();
     }
   }
 
   async #userSaid(text) {
     if (!text) return;
     this.abort?.abort(); // a new utterance supersedes any turn still running
+    this.#repairHistory();
     const myTurn = ++this.turnId;
     this.abort = new AbortController();
     const { signal } = this.abort;
 
     this.messages.push({ role: 'user', content: text });
     this.turnText = '';
+    this.turnRunning = true;
     if (this.incident) this.store.log(this.incident.id, `Caller: ${text.slice(0, 300)}`);
 
     // A slow model must not leave the caller in silence.
@@ -108,6 +126,7 @@ export class CallSession {
       if (myTurn === this.turnId) this.send({ type: 'text', token: timedOut ? SLOW_REPLY : ERROR_REPLY, last: true });
     } finally {
       clearTimeout(timer);
+      if (myTurn === this.turnId) this.turnRunning = false;
     }
   }
 

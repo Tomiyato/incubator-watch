@@ -8,7 +8,9 @@ import { Escalator } from './escalation.js';
 import { createLLM } from './llm.js';
 import { CallSession } from './session.js';
 import { greetingFor, inboundGreeting } from './prompt.js';
-import { relayTwiml, sayTwiml, makePlaceCall, signatureValid } from './twilio.js';
+import { relayTwiml, streamTwiml, sayTwiml, makePlaceCall, signatureValid } from './twilio.js';
+import { DeepgramSpeech } from './media/deepgram.js';
+import { MediaCall } from './media/adapter.js';
 import { DASHBOARD_HTML } from './dashboard.js';
 
 const E164 = /^\+[1-9]\d{7,14}$/;
@@ -40,7 +42,7 @@ export function createApp(config = loadConfig(), overrides = {}) {
     const path = url.pathname;
 
     if (req.method === 'GET' && path === '/') return html(res, DASHBOARD_HTML);
-    if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true, llm: config.llmMode });
+    if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true, llm: config.llmMode, transport: config.transport });
     if (req.method === 'GET' && path === '/api/incidents') return send(res, 200, store.list().map(publicIncident));
 
     // Alarm side: an incubator controller or the simulator raises an incident.
@@ -82,29 +84,30 @@ export function createApp(config = loadConfig(), overrides = {}) {
         const idx = Number(url.searchParams.get('idx') || 0);
         const contact = incident && escalator.chain(incident)[idx];
         if (!incident || !contact) return xml(res, sayTwiml('This alarm is no longer active. Goodbye.'));
-        return xml(res, relayTwiml({ config, greeting: greetingFor(incident, contact), params: { incidentId: incident.id, idx, direction: 'outbound' } }));
+        return xml(res, connectTwiml({ greeting: greetingFor(incident, contact), params: { incidentId: incident.id, idx, direction: 'outbound' } }));
       }
-      const incident = store.latestOpen();
-      return xml(res, relayTwiml({ config, greeting: inboundGreeting(incident), params: { incidentId: incident?.id || '', direction: 'inbound' } }));
+      // Inbound: attach to the latest open incident. If there is none, raise a simulated one so the
+      // caller always has something real to talk about (no outbound calls are made for it).
+      let incident = store.latestOpen();
+      if (!incident && config.autoDemoIncident) incident = store.add(makeIncident({ scenario: 'temp_drop' }));
+      return xml(res, connectTwiml({ greeting: inboundGreeting(incident), params: { incidentId: incident?.id || '', direction: 'inbound' } }));
     }
 
     send(res, 404, { error: 'not found' });
   }
 
-  // ConversationRelay WebSocket.
-  const wss = new WebSocketServer({ noServer: true });
-  server.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url, 'http://x').pathname !== '/ws') return socket.destroy();
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-  });
+  // TwiML for whichever transport is configured.
+  function connectTwiml({ greeting, params }) {
+    return config.transport === 'conversationrelay' ? relayTwiml({ config, greeting, params }) : streamTwiml({ config, params });
+  }
 
-  wss.on('connection', (ws) => {
-    const session = new CallSession({
+  function buildSession(send) {
+    return new CallSession({
       timeoutMs: config.llmTimeoutMs,
       llm,
       store,
       escalator,
-      send: (m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)),
+      send,
       resolveIncident: (p) => {
         const incident = store.get(p.incidentId) || store.latestOpen();
         const direction = p.direction === 'inbound' ? 'inbound' : 'outbound';
@@ -112,6 +115,28 @@ export function createApp(config = loadConfig(), overrides = {}) {
         return { incident, contact, direction };
       },
     });
+  }
+
+  const speech = overrides.speech || (config.deepgram.apiKey ? new DeepgramSpeech(config.deepgram) : null);
+
+  // Two WebSocket endpoints: /ws (ConversationRelay) and /media (Twilio Media Streams).
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    const p = new URL(req.url, 'http://x').pathname;
+    if (p !== '/ws' && p !== '/media') return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req, p));
+  });
+
+  wss.on('connection', (ws, req, path) => {
+    if (path === '/media') {
+      if (!speech) {
+        console.error('Media stream received but DEEPGRAM_API_KEY is not set; hanging up.');
+        return ws.close();
+      }
+      new MediaCall({ ws, speech, makeSession: buildSession });
+      return;
+    }
+    const session = buildSession((m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)));
     ws.on('message', (raw) => {
       let msg;
       try {

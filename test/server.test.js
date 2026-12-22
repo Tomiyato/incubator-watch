@@ -67,13 +67,32 @@ test('demo call is rate limited per IP', async () => {
   assert.ok(codes.includes(429), `expected a 429 in ${codes}`);
 });
 
-test('outbound TwiML connects ConversationRelay with the incident', async () => {
+test('outbound TwiML opens a Media Stream by default (works on a Twilio trial)', async () => {
   const created = await (await post('/api/incidents', {}, { 'x-api-key': 'k' })).json();
   const res = await fetch(`${base}/twiml/outbound?incidentId=${created.id}&idx=0`, { method: 'POST', body: '' });
   const xml = await res.text();
+  assert.match(xml, /<Connect><Stream url="wss:\/\/example\.test\/media"/);
+  assert.match(xml, new RegExp(`name="incidentId" value="${created.id}"`));
+  assert.match(xml, /<Hangup\/>/);
+});
+
+test('inbound call with no open incident raises a simulated one', async () => {
+  const none = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', VALIDATE_TWILIO: 'false' }), { llm: new MockLLM() });
+  await new Promise((r) => none.server.listen(0, r));
+  const res = await fetch(`http://127.0.0.1:${none.server.address().port}/twiml/inbound`, { method: 'POST', body: '' });
+  assert.match(await res.text(), /name="direction" value="inbound"/);
+  assert.equal(none.store.list().length, 1);
+  none.server.close();
+});
+
+test('TRANSPORT=conversationrelay still returns ConversationRelay TwiML', async () => {
+  const cr = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', VALIDATE_TWILIO: 'false', TRANSPORT: 'conversationrelay' }), { llm: new MockLLM() });
+  await new Promise((r) => cr.server.listen(0, r));
+  const res = await fetch(`http://127.0.0.1:${cr.server.address().port}/twiml/inbound`, { method: 'POST', body: '' });
+  const xml = await res.text();
+  cr.server.close();
   assert.match(xml, /<ConversationRelay /);
   assert.match(xml, /url="wss:\/\/example\.test\/ws"/);
-  assert.match(xml, new RegExp(`name="incidentId" value="${created.id}"`));
   assert.match(xml, /interruptible="true"/);
 });
 

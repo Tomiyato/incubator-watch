@@ -23,6 +23,15 @@ export function relayTwiml({ config, greeting, params = {} }) {
   );
 }
 
+/** TwiML for the Media Streams transport: a bidirectional stream, then hang up when it closes. */
+export function streamTwiml({ config, params = {} }) {
+  const parameters = Object.entries(params)
+    .map(([k, v]) => `<Parameter name="${esc(k)}" value="${esc(v)}"/>`)
+    .join('');
+  const url = config.publicUrl.replace(/^http/, 'ws') + '/media';
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Connect><Stream url="${esc(url)}">${parameters}</Stream></Connect><Hangup/></Response>`;
+}
+
 export function sayTwiml(text) {
   return `<?xml version="1.0" encoding="UTF-8"?><Response><Say>${esc(text)}</Say><Hangup/></Response>`;
 }

@@ -10,7 +10,7 @@
 
 **Who it is for.** Embryologists and lab managers running incubators around the clock, where a missed alarm at night can cost a patient cycle.
 
-**How it uses Twilio.** Outbound calls via the Voice API. Twilio ConversationRelay handles speech recognition, text-to-speech, and turn-taking over a WebSocket. Claude replies as a token stream so speech starts early, and calls tools (readings, cohorts, acknowledge, escalate). Barge-in cancels the running turn and keeps only the heard text in history. Call-status callbacks drive the escalation chain. DTMF is a fallback: 1 takes the incident, 2 escalates.
+**How it uses Twilio.** Voice API for outbound alarm calls and a number callers can dial. Twilio Media Streams carry the call audio over a bidirectional WebSocket; Deepgram turns it into text and back into speech. Claude replies as a token stream that is cut into sentences, so speech starts before the answer is finished, and calls tools (readings, cohorts, acknowledge, escalate). Barge-in uses Twilio `clear` and marks: queued audio is flushed, the running turn is cancelled, and history keeps only what Twilio confirmed was played. (A ConversationRelay transport is also included.) Call-status callbacks drive the escalation chain. DTMF is a fallback: 1 takes the incident, 2 escalates.
 
 **What makes it different.** It is not a support bot. It is a duty line with an outcome: a named human owns the incident. It is deliberately boundaried: the agent will not rank, select, or advise on embryos, and says so when asked.
 
@@ -24,8 +24,8 @@
 
 ## Testing instructions for judges
 
-- Phone number to call (inbound, reads the latest open incident): `<TWILIO NUMBER>`
-- Or open `<PUBLIC_URL>`, enter your phone number and passcode `<DEMO_PASSCODE>`, pick a scenario, press "Call me". The agent calls you within a few seconds.
+- Phone number to call (inbound; if no alarm is open the system raises a simulated one, so there is always something to discuss): `<TWILIO NUMBER>`. The number is on a Twilio trial account, so callers hear a short trial announcement first.
+- Outbound "Call me" on `<PUBLIC_URL>` works only for numbers verified on the trial account, so please use the inbound number. Dashboard with live transcript: `<PUBLIC_URL>`.
 - Things to try: "What's the trend?", "Who was in there?", "Which embryo is best?" (it declines), "I'm Sam, I'm taking it", or "I can't take this" (it escalates).
 - Repo: `<GITHUB URL>` (MIT).
 
@@ -47,8 +47,9 @@ Avoid third-party logos and music. Upload as public on YouTube.
 
 ## Checklist before submitting
 
-- [ ] Upgraded Twilio account, number bought, `.env` filled, tunnel or host with a stable URL
-- [ ] Real call tested end to end with `LLM_MODE=claude` (not yet done)
+- [ ] Free Twilio trial number, own phone verified, Deepgram key, `.env` filled, tunnel or host with a stable URL
+- [ ] Ask on the Devpost page whether Twilio gives participants credit (not required)
+- [ ] Real call tested end to end with `LLM_MODE=claude` and Deepgram (not yet done: needs keys)
 - [ ] Voice and latency tuned, TTS voice chosen
 - [ ] GitHub repo public, MIT license visible in About
 - [ ] Video recorded and public on YouTube
