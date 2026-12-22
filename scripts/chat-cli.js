@@ -1,6 +1,6 @@
 // Talk to the agent in your terminal, no phone needed. Speaks the same ConversationRelay
 // messages the Twilio WebSocket would, so it exercises the real session/tool/escalation code.
-//   npm run chat                       (uses LLM_MODE from .env; mock if no ANTHROPIC_API_KEY)
+//   npm run chat                       (uses LLM_MODE from .env; mock if there is no API key)
 //   npm run chat -- co2_high
 import readline from 'node:readline/promises';
 import { loadConfig } from '../src/config.js';

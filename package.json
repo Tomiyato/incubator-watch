@@ -1,7 +1,7 @@
 {
   "name": "incubator-watch",
   "version": "0.1.0",
-  "description": "A voice AI agent that phones the on-duty embryologist when an IVF incubator alarms, talks them through the incident, and escalates down a call chain until a human acknowledges. Built on Twilio ConversationRelay and Claude. Synthetic data only.",
+  "description": "A voice AI agent that phones the on-duty embryologist when an IVF incubator alarms, talks them through the incident, and escalates down a call chain until a human acknowledges. Built on Twilio Voice and Google Gemini. Synthetic data only.",
   "type": "module",
   "license": "MIT",
   "private": true,
@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.js",
     "chat": "node --env-file-if-exists=.env scripts/chat-cli.js",
+    "check": "node --env-file-if-exists=.env scripts/check-setup.js",
     "simulate": "node --env-file-if-exists=.env scripts/simulate-incident.js",
     "test": "node --test test/"
   },

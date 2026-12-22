@@ -32,9 +32,18 @@ export function loadConfig(env = process.env) {
     },
     // When someone calls in and nothing is open, raise a simulated alarm so there is always something to talk about.
     autoDemoIncident: env.AUTO_DEMO_INCIDENT !== 'false',
-    llmMode: env.LLM_MODE || (env.ANTHROPIC_API_KEY ? 'claude' : 'mock'),
+    llmMode: env.LLM_MODE || (env.GEMINI_API_KEY ? 'gemini' : env.ANTHROPIC_API_KEY ? 'claude' : 'mock'),
+    gemini: {
+      apiKey: env.GEMINI_API_KEY || '',
+      model: env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
+      // Asked as well when the main model is slow, overloaded or out of quota. Empty string turns it off.
+      fallbackModel: env.GEMINI_FALLBACK_MODEL ?? 'gemini-3.5-flash-lite',
+      thinking: env.GEMINI_THINKING || '',
+    },
     anthropicApiKey: env.ANTHROPIC_API_KEY || '',
-    model: env.CLAUDE_MODEL || 'claude-sonnet-5-5',
+    model: env.CLAUDE_MODEL || 'claude-sonnet-5-6',
+    // Low effort keeps thinking, and so the pause before the agent speaks, short.
+    effort: env.CLAUDE_EFFORT || 'low',
     contacts: parseContacts(env.ESCALATION_CONTACTS),
     escalationRounds: Math.max(1, Number(env.ESCALATION_ROUNDS || 2)),
     retryDelayMs: Number(env.ESCALATION_RETRY_DELAY_MS || 120_000),

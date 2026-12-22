@@ -22,12 +22,12 @@ If Aigerim does not pick up, hangs up without taking it, or says she cannot, the
 
 - **Outbound alarm calls.** `POST /api/incidents` (what an incubator controller would call) places the call via Twilio.
 - **Real conversation.** Two interchangeable voice transports share one conversation engine:
-  - `mediastream` (default, **works on a free Twilio trial**): Twilio **Media Streams** carry raw 8 kHz audio both ways; Deepgram does speech-to-text and text-to-speech. Claude's reply is split into sentences and each is synthesised as soon as it is complete, so the agent starts talking before the whole answer exists.
+  - `mediastream` (default, **works on a free Twilio trial**): Twilio **Media Streams** carry raw 8 kHz audio both ways; Deepgram does speech-to-text and text-to-speech. The model's reply is split into sentences and each is synthesised as soon as it is complete, so the agent starts talking before the whole answer exists.
   - `conversationrelay` (needs a paid Twilio account): Twilio **ConversationRelay** handles speech and turn-taking.
 - **Barge-in.** The caller can interrupt at any time. Queued audio is flushed with Twilio's `clear`, the running turn is cancelled, and the history keeps only the sentences Twilio confirmed as played (via marks).
 - **Tools the agent can call:** `get_incident`, `get_recent_readings`, `list_affected_cohorts`, `acknowledge`, `escalate`, `log_note`, `end_call`.
 - **Escalation chain** driven by Twilio call-status callbacks (no answer, busy, failed, or hang-up without acknowledging). If the whole chain fails, it waits and walks it again (`ESCALATION_ROUNDS`), and only then marks the incident unreached.
-- **Never silent.** A slow or failing model gets a spoken fallback (and a keypad hint) instead of dead air. Model text is cleaned for speech (no markdown, symbols or emoji).
+- **Never silent.** If the model has not answered within 1.2 seconds, or returns an error, a backup model is asked in parallel and the first answer wins. After two seconds the agent says "One moment". A model that still fails gets a spoken fallback (and a keypad hint) instead of dead air. If speech-to-text drops, it reconnects; if that fails, the agent says so and the keypad still works. Model text is cleaned for speech (no markdown, symbols or emoji).
 - **Live transcript** of caller and agent lines in the dashboard incident log.
 - **Keypad fallback** for noisy rooms: press 1 to take the incident, 2 to escalate.
 - **Inbound line.** Call the number to hear about the latest open incident. If none is open, a simulated alarm is raised, so anyone who calls always has something real to talk about.
@@ -55,7 +55,7 @@ Four synthetic scenarios: `temp_drop`, `co2_high`, `camera_gap`, `power_loss`.
                                                       │ WebSocket /media  (audio, marks, clear, dtmf)
                                                       ▼
                                               ┌──────────────────────────┐
-                                              │  CallSession             │──▶ Claude (streaming + tool use)
+                                              │  CallSession             │──▶ Gemini (streaming + tool use)
                                               │  tools · barge-in · state│◀── tool results
                                               └──────────────────────────┘
 ```
@@ -68,7 +68,7 @@ Requires Node.js 22+.
 
 ```sh
 npm install
-npm test                 # 48 tests, no network or keys needed
+npm test                 # 65 tests, no network or keys needed
 npm run chat             # talk to the agent in your terminal (mock LLM if no API key)
 ```
 
@@ -77,9 +77,12 @@ npm run chat             # talk to the agent in your terminal (mock LLM if no AP
 1. Create a free [Twilio](https://www.twilio.com/try-twilio) trial account and get a voice number. Verify your own phone number under *Verified Caller IDs*.
 2. Create a free [Deepgram](https://console.deepgram.com) account and an API key (it covers speech-to-text and text-to-speech).
 3. Expose the server with a tunnel, for example `ngrok http 8080`, and note the https URL.
-4. `cp .env.example .env` and fill in the Twilio credentials, `PUBLIC_URL`, `DEEPGRAM_API_KEY`, `ANTHROPIC_API_KEY`, your contacts, and the two secrets.
+4. `cp .env.example .env` and fill in the Twilio credentials, `PUBLIC_URL`, `DEEPGRAM_API_KEY`, `GEMINI_API_KEY` (free, from [Google AI Studio](https://aistudio.google.com/apikey)), your contacts, and the two secrets.
 5. In the Twilio Console set the number's **Voice webhook** (HTTP POST) to `https://<PUBLIC_URL>/twiml/inbound`.
-6. `npm start`, then call the number. Or open `/` and use "Call me", or run `npm run simulate -- temp_drop INC-03`.
+6. `npm start`, then in a second terminal `npm run check`. It tests every key, the webhook and the verified numbers without placing a call, and says what is still wrong.
+7. Call the number. Or open `/` and use "Call me", or run `npm run simulate -- temp_drop INC-03`.
+
+**Free Gemini tier.** Google limits requests per minute per model (we saw 15 for Flash-Lite), so expect about one call at a time. It may also use the text sent to it to improve its products: do not say real names or patient details. Google's terms require the paid tier when the app is offered to users in the EEA, the UK or Switzerland. `LLM_MODE=claude` is available as an alternative.
 
 **Trial limits to know about.** A trial account can place outbound calls only to numbers you have verified, and callers hear a short trial announcement before the agent. Inbound calls to the number work, which is why the inbound line is the main way for judges to test it. Upgrading the account removes both limits, and also unlocks `TRANSPORT=conversationrelay`.
 
@@ -101,7 +104,7 @@ A `Dockerfile` is included (`docker build -t incubator-watch . && docker run -p 
 
 ## Tests
 
-`npm test` covers the escalation chain (no-answer, hang-up, stale callbacks, exhaustion, retry rounds, placement failure), the session (acknowledge, tools, refusal, barge-in, superseded turns, keypad, slow-model and error fallbacks, speech cleaning, transcript), and the HTTP and WebSocket server (auth, rate limit, signature check, TwiML, a full socket exchange). The Media Streams adapter is tested against a fake Twilio socket and a fake speech provider (greeting, replies, barge-in with `clear` and marks, keypad, hang-up after the goodbye plays). The real Claude, Twilio and Deepgram network paths are not exercised by the test suite; they sit behind `ClaudeLLM`, `makePlaceCall` and `DeepgramSpeech` and need real credentials.
+`npm test` covers the escalation chain (no-answer, hang-up, stale callbacks, exhaustion, retry rounds, placement failure), the session (acknowledge, tools, refusal, barge-in, superseded turns, keypad, slow-model and error fallbacks, speech cleaning, transcript), and the HTTP and WebSocket server (auth, rate limit, signature check, TwiML, a full socket exchange). The Media Streams adapter is tested against a fake Twilio socket and a fake speech provider (greeting, replies, barge-in with `clear` and marks, keypad, hang-up after the goodbye plays). The Gemini, Claude and Deepgram clients are tested against local stand-in servers. The real services are not exercised by the test suite; `npm run check` does that with your credentials.
 
 ## Limits and honesty
 

@@ -167,3 +167,15 @@ test('stop event shuts down speech-to-text', async () => {
   r.ws.recv({ event: 'stop' });
   assert.equal(r.stt.closed, true);
 });
+
+test('losing speech-to-text is announced, and the keypad still works', async () => {
+  const r = rig();
+  r.start();
+  await r.settle();
+  r.handlers().onDown();
+  await r.settle();
+  assert.match(r.spoken.at(-1), /cannot hear you.*Press 1/);
+  r.ws.recv({ event: 'dtmf', dtmf: { digit: '1' } });
+  await r.settle();
+  assert.equal(r.incident.status, 'acknowledged');
+});

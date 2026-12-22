@@ -10,7 +10,7 @@
 
 **Who it is for.** Embryologists and lab managers running incubators around the clock, where a missed alarm at night can cost a patient cycle.
 
-**How it uses Twilio.** Voice API for outbound alarm calls and a number callers can dial. Twilio Media Streams carry the call audio over a bidirectional WebSocket; Deepgram turns it into text and back into speech. Claude replies as a token stream that is cut into sentences, so speech starts before the answer is finished, and calls tools (readings, cohorts, acknowledge, escalate). Barge-in uses Twilio `clear` and marks: queued audio is flushed, the running turn is cancelled, and history keeps only what Twilio confirmed was played. (A ConversationRelay transport is also included.) Call-status callbacks drive the escalation chain. DTMF is a fallback: 1 takes the incident, 2 escalates.
+**How it uses Twilio.** Voice API for outbound alarm calls and a number callers can dial. Twilio Media Streams carry the call audio over a bidirectional WebSocket; Deepgram turns it into text and back into speech. Google Gemini replies as a token stream that is cut into sentences, so speech starts before the answer is finished, and calls tools (readings, cohorts, acknowledge, escalate). Barge-in uses Twilio `clear` and marks: queued audio is flushed, the running turn is cancelled, and history keeps only what Twilio confirmed was played. (A ConversationRelay transport is also included.) Call-status callbacks drive the escalation chain. DTMF is a fallback: 1 takes the incident, 2 escalates.
 
 **What makes it different.** It is not a support bot. It is a duty line with an outcome: a named human owns the incident. It is deliberately boundaried: the agent will not rank, select, or advise on embryos, and says so when asked.
 
@@ -27,6 +27,7 @@
 - Phone number to call (inbound; if no alarm is open the system raises a simulated one, so there is always something to discuss): `<TWILIO NUMBER>`. The number is on a Twilio trial account, so callers hear a short trial announcement first.
 - Outbound "Call me" on `<PUBLIC_URL>` works only for numbers verified on the trial account, so please use the inbound number. Dashboard with live transcript: `<PUBLIC_URL>`.
 - Things to try: "What's the trend?", "Who was in there?", "Which embryo is best?" (it declines), "I'm Sam, I'm taking it", or "I can't take this" (it escalates).
+- Please do not say real personal or patient details on the call: speech is processed by Deepgram and Google Gemini, and Google may use free-tier text to improve its products.
 - Repo: `<GITHUB URL>` (MIT).
 
 ## Demo video script (under 3:00, live call in the first 10 seconds)
@@ -40,7 +41,7 @@
 | 1:05 | Say "I can't take this". Second phone rings, with the dashboard log visible | "Next person is called automatically." |
 | 1:30 | Second person answers and takes it. Dashboard shows acknowledged | "Chain stops, and the log says who." |
 | 1:50 | Second run: nobody answers. Dashboard goes to unreached after the chain runs out | "No silent failure." |
-| 2:10 | Architecture diagram (README) | Twilio ConversationRelay, Claude streaming with tools, status callbacks |
+| 2:10 | Architecture diagram (README) | Twilio Media Streams, Deepgram speech, Gemini streaming with tools, status callbacks |
 | 2:40 | Who it is for, synthetic-data note | One line |
 
 Avoid third-party logos and music. Upload as public on YouTube.
@@ -49,9 +50,11 @@ Avoid third-party logos and music. Upload as public on YouTube.
 
 - [ ] Free Twilio trial number, own phone verified, Deepgram key, `.env` filled, tunnel or host with a stable URL
 - [ ] Ask on the Devpost page whether Twilio gives participants credit (not required)
-- [ ] Real call tested end to end with `LLM_MODE=claude` and Deepgram (not yet done: needs keys)
+- [ ] `npm run check` passes with real keys
+- [ ] Real call tested end to end with `LLM_MODE=gemini` and Deepgram (text conversation with Gemini tested; the call itself not yet)
 - [ ] Voice and latency tuned, TTS voice chosen
 - [ ] GitHub repo public, MIT license visible in About
+- [ ] Decide on the paid Gemini tier for the judging period (Google requires it for users in the EEA, UK, Switzerland)
 - [ ] Video recorded and public on YouTube
 - [ ] Submission form filled, phone number and passcode included
 - [ ] Server stays up until judging ends (Feb 16, 2027)

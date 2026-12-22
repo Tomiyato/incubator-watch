@@ -5,16 +5,18 @@ import { systemPrompt, greetingFor, inboundGreeting } from './prompt.js';
 import { cleanForSpeech } from './speech.js';
 
 const MAX_TOOL_ROUNDS = 5;
+const FILLER = 'One moment. ';
 const SLOW_REPLY = 'Sorry, that took too long on my side. Please say that again.';
 const ERROR_REPLY = 'Sorry, I had a problem on my side. Please say that again, or press 1 to take the incident, or 2 to pass it on.';
 
 export class CallSession {
-  constructor({ llm, store, escalator, send, resolveIncident, timeoutMs = 20_000 }) {
+  constructor({ llm, store, escalator, send, resolveIncident, timeoutMs = 20_000, fillerMs = 2000 }) {
     this.llm = llm;
     this.store = store;
     this.escalator = escalator;
     this.rawSend = send;
     this.timeoutMs = timeoutMs;
+    this.fillerMs = fillerMs;
     this.turnText = '';
     // Every spoken token passes through the sanitiser and is also collected for the transcript.
     this.send = (m) => {
@@ -115,6 +117,11 @@ export class CallSession {
       this.abort?.abort();
     }, this.timeoutMs);
     timer.unref?.();
+    // Before that, let them know we are still there. Sent past this.send so it does not count as a reply.
+    const filler = setTimeout(() => {
+      if (!signal.aborted && !this.turnText) this.rawSend({ type: 'text', token: FILLER, last: false });
+    }, this.fillerMs);
+    filler.unref?.();
 
     try {
       await this.#runTurn(signal, myTurn);
@@ -126,6 +133,7 @@ export class CallSession {
       if (myTurn === this.turnId) this.send({ type: 'text', token: timedOut ? SLOW_REPLY : ERROR_REPLY, last: true });
     } finally {
       clearTimeout(timer);
+      clearTimeout(filler);
       if (myTurn === this.turnId) this.turnRunning = false;
     }
   }
@@ -156,10 +164,14 @@ export class CallSession {
         onText: (token) => live() && this.send({ type: 'text', token, last: false }),
       });
       if (!live()) return;
-      this.messages.push({ role: 'assistant', content });
-
       const calls = content.filter((b) => b.type === 'tool_use');
-      if (stop_reason !== 'tool_use' || calls.length === 0) break;
+      // Nothing said and nothing to run (refusal, or the token limit hit while thinking): the caller
+      // would hear silence, so let the spoken fallback take over.
+      const runsTools = stop_reason === 'tool_use' && calls.length > 0;
+      if (!runsTools && !this.turnText.trim() && !this.endAfterSpeech) throw new Error(`empty model reply (stop_reason: ${stop_reason})`);
+      if (content.length) this.messages.push({ role: 'assistant', content });
+
+      if (!runsTools) break;
 
       const results = [];
       for (const call of calls) {

@@ -10,7 +10,8 @@
 | `src/media/adapter.js` | Twilio Media Streams <-> session: caller audio to STT, sentences to TTS, `clear` and marks for barge-in |
 | `src/media/deepgram.js` | Deepgram live STT (WebSocket) and TTS (REST), both 8 kHz mu-law |
 | `src/media/sentences.js` | Splits streamed text into sentences for low-latency speech |
-| `src/llm.js` | `ClaudeLLM` (streaming) and `MockLLM` (offline, rule-based) behind one interface |
+| `src/gemini.js` | `GeminiLLM`, the default model client: streaming, tools, backup model when the main one is slow |
+| `src/llm.js` | Picks the model client; also `ClaudeLLM` (optional) and `MockLLM` (offline, rule-based) behind the same interface |
 | `src/tools.js` | Tool schemas and executors |
 | `src/escalation.js` | Call chain state machine |
 | `src/incidents.js` | Incident model, synthetic scenarios, thresholds, store |
@@ -29,7 +30,7 @@ Media Streams details: Twilio sends caller audio as base64 mu-law frames; the ad
 1. An alarm arrives at `POST /api/incidents`. The server creates an incident and `Escalator.start()` calls contact 0 with `calls.create`, pointing `url` at `/twiml/outbound` and `statusCallback` at `/twilio/status`.
 2. When the person answers, Twilio fetches `/twiml/outbound`. The server returns `<Connect><ConversationRelay …>` with the spoken greeting and the incident id as a custom parameter.
 3. ConversationRelay opens `WS /ws` and sends `setup`. The session looks up the incident and contact.
-4. Each caller utterance arrives as `prompt`. The session sends it to Claude with the tool list, streaming. Text deltas are forwarded as `{type:"text", token, last:false}` so TTS starts immediately. Tool calls run between model rounds (up to 5). The turn ends with `{type:"text", token:"", last:true}`.
+4. Each caller utterance arrives as `prompt`. The session sends it to the model (Gemini by default) with the tool list, streaming. Text deltas are forwarded as `{type:"text", token, last:false}` so TTS starts immediately. Tool calls run between model rounds (up to 5). The turn ends with `{type:"text", token:"", last:true}`.
 5. `end_call` sets a flag, and after the final token the session sends `{type:"end"}`.
 6. Twilio posts call status to `/twilio/status`. A no-answer, busy, failed, or a `completed` call on an unacknowledged incident makes the escalator call the next contact.
 

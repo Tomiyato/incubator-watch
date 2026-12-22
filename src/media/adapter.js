@@ -7,6 +7,7 @@
 // them into audio, and turns caller speech into {type:'prompt'|'interrupt'|'dtmf'}.
 import { SentenceChunker } from './sentences.js';
 
+const CANNOT_HEAR = 'Sorry, I cannot hear you any more. Press 1 to take the incident, or 2 to pass it to the next person.';
 const FRAME = 160; // 20 ms of 8 kHz mu-law
 
 export class MediaCall {
@@ -51,6 +52,7 @@ export class MediaCall {
           onFinal: (text) => this.#callerSaid(text),
           onSpeechStarted: () => this.#callerStartedSpeaking(),
           onError: (err) => console.error('STT error:', err.message),
+          onDown: () => this.#speak(CANNOT_HEAR), // the keypad still works
         });
         this.session
           .onMessage({ type: 'setup', callSid: msg.start.callSid, customParameters: msg.start.customParameters || {} })

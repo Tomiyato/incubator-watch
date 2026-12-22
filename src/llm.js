@@ -1,22 +1,31 @@
-// LLM adapters. Both expose: stream({system, messages, tools, signal, onText}) -> {content, stop_reason}
+// LLM adapters. All expose: stream({system, messages, tools, signal, onText}) -> {content, stop_reason}
 // `content` is an array of Anthropic-style blocks (text / tool_use).
 import Anthropic from '@anthropic-ai/sdk';
+import { GeminiLLM } from './gemini.js';
 
 export function createLLM(config) {
   if (config.llmMode === 'mock') return new MockLLM();
+  if (config.llmMode === 'gemini') {
+    if (!config.gemini.apiKey) throw new Error('LLM_MODE=gemini needs GEMINI_API_KEY (or set LLM_MODE=mock).');
+    return new GeminiLLM(config.gemini);
+  }
+  if (config.llmMode !== 'claude') throw new Error(`Unknown LLM_MODE "${config.llmMode}": use gemini, claude or mock.`);
   if (!config.anthropicApiKey) throw new Error('LLM_MODE=claude needs ANTHROPIC_API_KEY (or set LLM_MODE=mock).');
   return new ClaudeLLM(config);
 }
 
 export class ClaudeLLM {
-  constructor({ anthropicApiKey, model }) {
-    this.client = new Anthropic({ apiKey: anthropicApiKey });
+  constructor({ anthropicApiKey, model, effort = 'low', baseURL }) {
+    this.client = new Anthropic({ apiKey: anthropicApiKey, ...(baseURL && { baseURL }) });
     this.model = model;
+    this.effort = effort;
   }
 
   async stream({ system, messages, tools, signal, onText }) {
     const stream = this.client.messages.stream(
-      { model: this.model, max_tokens: 300, system, messages, tools },
+      // max_tokens covers thinking as well as speech, and this model always may think: a tight limit
+      // could be used up before a single word is spoken. The prompt keeps replies short instead.
+      { model: this.model, max_tokens: 2000, output_config: { effort: this.effort }, system, messages, tools },
       { signal },
     );
     stream.on('text', (delta) => onText(delta));
