@@ -116,12 +116,10 @@ export class CallSession {
       timedOut = true;
       this.abort?.abort();
     }, this.timeoutMs);
-    timer.unref?.();
     // Before that, let them know we are still there. Sent past this.send so it does not count as a reply.
     const filler = setTimeout(() => {
       if (!signal.aborted && !this.turnText) this.rawSend({ type: 'text', token: FILLER, last: false });
     }, this.fillerMs);
-    filler.unref?.();
 
     try {
       await this.#runTurn(signal, myTurn);
