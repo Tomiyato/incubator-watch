@@ -25,10 +25,10 @@
 ## Testing instructions for judges
 
 - Phone number to call (inbound; if no alarm is open the system raises a simulated one, so there is always something to discuss): `<TWILIO NUMBER>`.
-- Or use "Call me" on `<PUBLIC_URL>` with the demo passcode `<PASSCODE>`. The same page shows the live transcript.
+- Or use "Call me" on `https://incubator-watch.onrender.com` with the demo passcode `<PASSCODE>`. The same page shows the live transcript.
 - Things to try: "What's the trend?", "Who was in there?", "Which embryo is best?" (it declines), "I'm Sam, I'm taking it", or "I can't take this" (it escalates).
 - Please do not say real personal or patient details on the call: speech is processed by Twilio and its speech providers and by Google Gemini, and Google may use free-tier text to improve its products.
-- Repo: `<GITHUB URL>` (MIT).
+- Repo: `https://github.com/Tomiyato/incubator-watch` (MIT).
 
 ## Demo video script (under 3:00, live call in the first 10 seconds)
 
