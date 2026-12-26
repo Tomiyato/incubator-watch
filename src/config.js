@@ -15,7 +15,10 @@ function parseContacts(raw) {
 export function loadConfig(env = process.env) {
   return {
     port: Number(env.PORT || 8080),
-    publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
+    // Render tells the service its own address, so PUBLIC_URL is only needed elsewhere.
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, ''),
+    // Behind a hosting proxy the caller's address is in X-Forwarded-For.
+    trustProxy: Boolean(env.RENDER) || env.TRUST_PROXY === 'true',
     twilio: {
       accountSid: env.TWILIO_ACCOUNT_SID || '',
       authToken: env.TWILIO_AUTH_TOKEN || '',

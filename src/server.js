@@ -62,7 +62,9 @@ export function createApp(config = loadConfig(), overrides = {}) {
       if (!config.demoPasscode || !secretOk(body.passcode, config.demoPasscode)) return send(res, 401, { error: 'wrong passcode' });
       if (!E164.test(String(body.to || ''))) return send(res, 400, { error: 'phone must be E.164, e.g. +14155550123' });
       if (body.scenario && !SCENARIOS[body.scenario]) return send(res, 400, { error: 'unknown scenario' });
-      const ip = req.socket.remoteAddress || 'unknown';
+      // The header can be forged, which only dodges the per-IP limit; the passcode and global cap still hold.
+      const forwarded = config.trustProxy && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const ip = forwarded || req.socket.remoteAddress || 'unknown';
       if (!limiter.take(ip)) return send(res, 429, { error: 'rate limit: try again later' });
       const incident = store.add(makeIncident({ scenario: body.scenario || 'temp_drop' }));
       await escalator.start(incident, { contacts: [{ name: 'there', role: 'demo guest', phone: body.to }], rounds: 1 });

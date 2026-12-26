@@ -168,3 +168,20 @@ test('end of session still happens if Twilio sends no speaking event', async () 
   await new Promise((r) => setTimeout(r, 30));
   assert.deepEqual(sent, ['end']);
 });
+
+test('on Render the public address and the caller IP come from the platform', async () => {
+  const config = loadConfig({ RENDER: 'true', RENDER_EXTERNAL_URL: 'https://x.onrender.com', LLM_MODE: 'mock', DEMO_PASSCODE: 'pc' });
+  assert.equal(config.publicUrl, 'https://x.onrender.com');
+  const hosted = createApp(config, { llm: new MockLLM(), placeCall: async () => 'CA' });
+  await new Promise((r) => hosted.server.listen(0, r));
+  const call = (ip) =>
+    fetch(`http://127.0.0.1:${hosted.server.address().port}/api/demo/call`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
+      body: JSON.stringify({ to: '+14155550123', passcode: 'pc' }),
+    });
+  for (let i = 0; i < 3; i++) assert.equal((await call('203.0.113.1')).status, 201);
+  assert.equal((await call('203.0.113.1')).status, 429);
+  assert.equal((await call('203.0.113.2')).status, 201);
+  hosted.server.close();
+});

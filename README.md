@@ -68,7 +68,7 @@ Requires Node.js 22+.
 
 ```sh
 npm install
-npm test                 # 68 tests, no network or keys needed
+npm test                 # 69 tests, no network or keys needed
 npm run chat             # talk to the agent in your terminal (mock LLM if no API key)
 ```
 
@@ -90,7 +90,11 @@ To use `TRANSPORT=mediastream` instead, also set `DEEPGRAM_API_KEY` (from [Deepg
 
 ### Deploying
 
-A `Dockerfile` is included (`docker build -t incubator-watch . && docker run -p 8080:8080 --env-file .env incubator-watch`). Any host with WebSocket support and a stable https URL works (Fly.io, Render, Railway, a VM). Judges must be able to reach it until judging ends, so prefer a real host over a laptop tunnel for the submission.
+A `Dockerfile` is included (`docker build -t incubator-watch . && docker run -p 8080:8080 --env-file .env incubator-watch`). Any host with WebSocket support and a stable https URL works.
+
+**Render (free).** `render.yaml` is a ready Blueprint: in Render choose *New > Blueprint*, pick this repository and type in the secrets it asks for. `PUBLIC_URL` is filled in automatically. A free service sleeps after 15 minutes without requests and takes about a minute to wake, too slow for a phone call, so point an uptime monitor at `/health` every 5 to 10 minutes. Incidents are kept in memory and are lost when the service restarts.
+
+ Judges must be able to reach it until judging ends, so prefer a real host over a laptop tunnel for the submission.
 
 ### Endpoints
 
