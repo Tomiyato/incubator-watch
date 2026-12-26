@@ -22,8 +22,8 @@ If Aigerim does not pick up, hangs up without taking it, or says she cannot, the
 
 - **Outbound alarm calls.** `POST /api/incidents` (what an incubator controller would call) places the call via Twilio.
 - **Real conversation.** Two interchangeable voice transports share one conversation engine:
-  - `mediastream` (default, **works on a free Twilio trial**): Twilio **Media Streams** carry raw 8 kHz audio both ways; Deepgram does speech-to-text and text-to-speech. The model's reply is split into sentences and each is synthesised as soon as it is complete, so the agent starts talking before the whole answer exists.
-  - `conversationrelay` (needs a paid Twilio account): Twilio **ConversationRelay** handles speech and turn-taking.
+  - `mediastream` (default; needs an upgraded Twilio account): Twilio **Media Streams** carry raw 8 kHz audio both ways; Deepgram does speech-to-text and text-to-speech. The model's reply is split into sentences and each is synthesised as soon as it is complete, so the agent starts talking before the whole answer exists.
+  - `conversationrelay` (also needs an upgraded account): Twilio **ConversationRelay** handles speech and turn-taking.
 - **Barge-in.** The caller can interrupt at any time. Queued audio is flushed with Twilio's `clear`, the running turn is cancelled, and the history keeps only the sentences Twilio confirmed as played (via marks).
 - **Tools the agent can call:** `get_incident`, `get_recent_readings`, `list_affected_cohorts`, `acknowledge`, `escalate`, `log_note`, `end_call`.
 - **Escalation chain** driven by Twilio call-status callbacks (no answer, busy, failed, or hang-up without acknowledging). If the whole chain fails, it waits and walks it again (`ESCALATION_ROUNDS`), and only then marks the incident unreached.
@@ -72,9 +72,9 @@ npm test                 # 65 tests, no network or keys needed
 npm run chat             # talk to the agent in your terminal (mock LLM if no API key)
 ```
 
-### With real phone calls (free Twilio trial is enough)
+### With real phone calls (upgraded Twilio account)
 
-1. Create a free [Twilio](https://www.twilio.com/try-twilio) trial account and get a voice number. Verify your own phone number under *Verified Caller IDs*.
+1. Create a [Twilio](https://www.twilio.com/try-twilio) account, **upgrade it** (hackathon entrants can request a promo code, see the rules on Devpost) and get a voice number.
 2. Create a free [Deepgram](https://console.deepgram.com) account and an API key (it covers speech-to-text and text-to-speech).
 3. Expose the server with a tunnel, for example `ngrok http 8080`, and note the https URL.
 4. `cp .env.example .env` and fill in the Twilio credentials, `PUBLIC_URL`, `DEEPGRAM_API_KEY`, `GEMINI_API_KEY` (free, from [Google AI Studio](https://aistudio.google.com/apikey)), your contacts, and the two secrets.
@@ -84,7 +84,7 @@ npm run chat             # talk to the agent in your terminal (mock LLM if no AP
 
 **Free Gemini tier.** Google limits requests per minute per model (we saw 15 for Flash-Lite), so expect about one call at a time. It may also use the text sent to it to improve its products: do not say real names or patient details. Google's terms require the paid tier when the app is offered to users in the EEA, the UK or Switzerland. `LLM_MODE=claude` is available as an alternative.
 
-**Trial limits to know about.** A trial account can place outbound calls only to numbers you have verified, and callers hear a short trial announcement before the agent. Inbound calls to the number work, which is why the inbound line is the main way for judges to test it. Upgrading the account removes both limits, and also unlocks `TRANSPORT=conversationrelay`.
+**A trial account is not enough.** Twilio replaces `<Stream>` and `<ConversationRelay>` with a spoken "not available on trial accounts" message, and only lets verified numbers call in or out ([trial limits](https://www.twilio.com/docs/usage/trials/try-out-voice)).
 
 ### Deploying
 

@@ -24,8 +24,8 @@
 
 ## Testing instructions for judges
 
-- Phone number to call (inbound; if no alarm is open the system raises a simulated one, so there is always something to discuss): `<TWILIO NUMBER>`. The number is on a Twilio trial account, so callers hear a short trial announcement first.
-- Outbound "Call me" on `<PUBLIC_URL>` works only for numbers verified on the trial account, so please use the inbound number. Dashboard with live transcript: `<PUBLIC_URL>`.
+- Phone number to call (inbound; if no alarm is open the system raises a simulated one, so there is always something to discuss): `<TWILIO NUMBER>`.
+- Or use "Call me" on `<PUBLIC_URL>` with the demo passcode `<PASSCODE>`. The same page shows the live transcript.
 - Things to try: "What's the trend?", "Who was in there?", "Which embryo is best?" (it declines), "I'm Sam, I'm taking it", or "I can't take this" (it escalates).
 - Please do not say real personal or patient details on the call: speech is processed by Deepgram and Google Gemini, and Google may use free-tier text to improve its products.
 - Repo: `<GITHUB URL>` (MIT).
@@ -48,8 +48,8 @@ Avoid third-party logos and music. Upload as public on YouTube.
 
 ## Checklist before submitting
 
-- [ ] Free Twilio trial number, own phone verified, Deepgram key, `.env` filled, tunnel or host with a stable URL
-- [ ] Ask on the Devpost page whether Twilio gives participants credit (not required)
+- [ ] Twilio account upgraded with the hackathon promo code, number bought, Deepgram key, `.env` filled, host with a stable URL
+- [ ] Promo code requested on the Devpost Resources tab (deadline Jan 22, 12:00 PT)
 - [ ] `npm run check` passes with real keys
 - [ ] Real call tested end to end with `LLM_MODE=gemini` and Deepgram (text conversation with Gemini tested; the call itself not yet)
 - [ ] Voice and latency tuned, TTS voice chosen

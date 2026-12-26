@@ -21,7 +21,7 @@
 
 ## Two transports
 
-`TRANSPORT=mediastream` (default) uses Twilio Media Streams, which works on a free trial account. `TRANSPORT=conversationrelay` uses Twilio ConversationRelay, which needs a paid account. Both feed the same `CallSession`.
+`TRANSPORT=mediastream` (default) uses Twilio Media Streams; `TRANSPORT=conversationrelay` uses Twilio ConversationRelay. Both need an upgraded Twilio account (trial accounts block them). Both feed the same `CallSession`.
 
 Media Streams details: Twilio sends caller audio as base64 mu-law frames; the adapter forwards them to Deepgram. Final transcripts become `prompt` messages. Reply text is cut into sentences; each sentence is synthesised (mu-law, no transcoding) and sent back followed by a `mark`. When Twilio echoes a mark, that sentence counts as heard. If Deepgram reports speech while audio is queued, the adapter sends `clear`, bumps an epoch so queued synthesis is dropped, and tells the session what was actually heard. After `end_call` the adapter waits for the last mark, then closes the stream so the TwiML falls through to `<Hangup/>`.
 

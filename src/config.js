@@ -22,7 +22,7 @@ export function loadConfig(env = process.env) {
       phoneNumber: env.TWILIO_PHONE_NUMBER || '',
       validateSignatures: env.VALIDATE_TWILIO !== 'false',
     },
-    // "mediastream": Twilio Media Streams + Deepgram. Works on a free Twilio trial account.
+    // "mediastream": Twilio Media Streams + Deepgram. Needs an upgraded Twilio account.
     // "conversationrelay": Twilio ConversationRelay. Needs an upgraded (paid) Twilio account.
     transport: env.TRANSPORT === 'conversationrelay' ? 'conversationrelay' : 'mediastream',
     deepgram: {

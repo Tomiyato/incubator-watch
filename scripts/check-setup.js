@@ -99,6 +99,7 @@ await section('Twilio', async () => {
 
   if (config.contacts.length === 0) fail('ESCALATION_CONTACTS is empty');
   if (account.type === 'Trial') {
+    fail('trial accounts block <Stream> and <ConversationRelay>: upgrade the account before calling');
     const verified = new Set((await client.outgoingCallerIds.list({ limit: 100 })).map((c) => c.phoneNumber));
     for (const c of config.contacts) {
       if (verified.has(c.phone)) ok(`${c.name}: number is verified, a trial account may call it`);
