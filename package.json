@@ -11,7 +11,7 @@
     "chat": "node --env-file-if-exists=.env scripts/chat-cli.js",
     "check": "node --env-file-if-exists=.env scripts/check-setup.js",
     "simulate": "node --env-file-if-exists=.env scripts/simulate-incident.js",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.60.0",
