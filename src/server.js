@@ -12,6 +12,7 @@ import { relayTwiml, streamTwiml, sayTwiml, makePlaceCall, signatureValid } from
 import { DeepgramSpeech } from './media/deepgram.js';
 import { MediaCall } from './media/adapter.js';
 import { DASHBOARD_HTML } from './dashboard.js';
+import { holdEndUntilSpoken } from './relay.js';
 
 const E164 = /^\+[1-9]\d{7,14}$/;
 
@@ -119,11 +120,18 @@ export function createApp(config = loadConfig(), overrides = {}) {
 
   const speech = overrides.speech || (config.deepgram.apiKey ? new DeepgramSpeech(config.deepgram) : null);
 
-  // Two WebSocket endpoints: /ws (ConversationRelay) and /media (Twilio Media Streams).
+  // One WebSocket endpoint is open: /ws (ConversationRelay) or /media (Twilio Media Streams).
+  const wsPath = config.transport === 'conversationrelay' ? '/ws' : '/media';
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
     const p = new URL(req.url, 'http://x').pathname;
-    if (p !== '/ws' && p !== '/media') return socket.destroy();
+    if (p !== wsPath) return socket.destroy();
+    // Twilio signs the ConversationRelay handshake; without this anyone could talk to the agent.
+    const url = config.publicUrl.replace(/^http/, 'ws') + req.url;
+    if (p === '/ws' && !signatureValid({ config, url, params: {}, signature: req.headers['x-twilio-signature'] })) {
+      console.error(`Rejected WebSocket with a bad Twilio signature. PUBLIC_URL must match the address Twilio uses (checked ${url}).`);
+      return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    }
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req, p));
   });
 
@@ -136,7 +144,8 @@ export function createApp(config = loadConfig(), overrides = {}) {
       new MediaCall({ ws, speech, makeSession: buildSession });
       return;
     }
-    const session = buildSession((m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)));
+    const relay = holdEndUntilSpoken((m) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(m)));
+    const session = buildSession(relay.send);
     ws.on('message', (raw) => {
       let msg;
       try {
@@ -144,9 +153,13 @@ export function createApp(config = loadConfig(), overrides = {}) {
       } catch {
         return;
       }
+      relay.received(msg);
       session.onMessage(msg).catch((err) => console.error('session error:', err));
     });
-    ws.on('close', () => session.onClose());
+    ws.on('close', () => {
+      relay.close();
+      session.onClose();
+    });
   });
 
   return { server, store, escalator, config };

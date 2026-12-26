@@ -18,7 +18,9 @@ export function relayTwiml({ config, greeting, params = {} }) {
     `<ConversationRelay url="${esc(wsUrl(publicUrl))}" welcomeGreeting="${esc(greeting)}" ` +
     `ttsProvider="${esc(voice.ttsProvider)}" voice="${esc(voice.ttsVoice)}" ` +
     `transcriptionProvider="${esc(voice.sttProvider)}" language="en-US" ` +
-    `interruptible="true" dtmfDetection="true" welcomeGreetingInterruptible="false">` +
+    `interruptible="true" dtmfDetection="true" welcomeGreetingInterruptible="dtmf" ` +
+    // Without this Twilio drops keypresses and words that arrive while the agent is talking.
+    `reportInputDuringAgentSpeech="any" events="speaker-events">` +
     `${parameters}</ConversationRelay></Connect></Response>`
   );
 }

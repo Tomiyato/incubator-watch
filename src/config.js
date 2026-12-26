@@ -22,9 +22,10 @@ export function loadConfig(env = process.env) {
       phoneNumber: env.TWILIO_PHONE_NUMBER || '',
       validateSignatures: env.VALIDATE_TWILIO !== 'false',
     },
-    // "mediastream": Twilio Media Streams + Deepgram. Needs an upgraded Twilio account.
-    // "conversationrelay": Twilio ConversationRelay. Needs an upgraded (paid) Twilio account.
-    transport: env.TRANSPORT === 'conversationrelay' ? 'conversationrelay' : 'mediastream',
+    // "conversationrelay" (default): Twilio ConversationRelay handles speech.
+    // "mediastream": Twilio Media Streams + our own Deepgram speech.
+    // Both need an upgraded Twilio account.
+    transport: env.TRANSPORT === 'mediastream' ? 'mediastream' : 'conversationrelay',
     deepgram: {
       apiKey: env.DEEPGRAM_API_KEY || '',
       sttModel: env.DEEPGRAM_STT_MODEL || 'nova-3',

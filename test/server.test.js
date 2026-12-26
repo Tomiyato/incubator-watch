@@ -1,6 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
+import twilio from 'twilio';
+import { holdEndUntilSpoken } from '../src/relay.js';
 import { createApp } from '../src/server.js';
 import { loadConfig } from '../src/config.js';
 import { MockLLM } from '../src/llm.js';
@@ -67,13 +69,13 @@ test('demo call is rate limited per IP', async () => {
   assert.ok(codes.includes(429), `expected a 429 in ${codes}`);
 });
 
-test('outbound TwiML opens a Media Stream by default (works on a Twilio trial)', async () => {
+test('outbound TwiML uses ConversationRelay by default', async () => {
   const created = await (await post('/api/incidents', {}, { 'x-api-key': 'k' })).json();
   const res = await fetch(`${base}/twiml/outbound?incidentId=${created.id}&idx=0`, { method: 'POST', body: '' });
   const xml = await res.text();
-  assert.match(xml, /<Connect><Stream url="wss:\/\/example\.test\/media"/);
+  assert.match(xml, /<Connect><ConversationRelay url="wss:\/\/example\.test\/ws"/);
+  assert.match(xml, /reportInputDuringAgentSpeech="any"/);
   assert.match(xml, new RegExp(`name="incidentId" value="${created.id}"`));
-  assert.match(xml, /<Hangup\/>/);
 });
 
 test('inbound call with no open incident raises a simulated one', async () => {
@@ -85,15 +87,14 @@ test('inbound call with no open incident raises a simulated one', async () => {
   none.server.close();
 });
 
-test('TRANSPORT=conversationrelay still returns ConversationRelay TwiML', async () => {
-  const cr = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', VALIDATE_TWILIO: 'false', TRANSPORT: 'conversationrelay' }), { llm: new MockLLM() });
+test('TRANSPORT=mediastream returns a Media Stream instead', async () => {
+  const cr = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', VALIDATE_TWILIO: 'false', TRANSPORT: 'mediastream' }), { llm: new MockLLM() });
   await new Promise((r) => cr.server.listen(0, r));
   const res = await fetch(`http://127.0.0.1:${cr.server.address().port}/twiml/inbound`, { method: 'POST', body: '' });
   const xml = await res.text();
   cr.server.close();
-  assert.match(xml, /<ConversationRelay /);
-  assert.match(xml, /url="wss:\/\/example\.test\/ws"/);
-  assert.match(xml, /interruptible="true"/);
+  assert.match(xml, /<Connect><Stream url="wss:\/\/example\.test\/media"/);
+  assert.match(xml, /<Hangup\/>/);
 });
 
 test('Twilio webhooks reject bad signatures when validation is on', async () => {
@@ -128,4 +129,42 @@ test('WebSocket: full ConversationRelay exchange', async () => {
   const spoken = got.filter((m) => m.type === 'text').map((m) => m.token).join('');
   assert.match(spoken, /Thank you Dana/);
   assert.equal(app.store.get(inc.id).ackBy, 'Dana');
+});
+
+test('WebSocket needs a valid Twilio signature when validation is on', async () => {
+  const strict = createApp(loadConfig({ PUBLIC_URL: 'https://example.test', LLM_MODE: 'mock', TWILIO_AUTH_TOKEN: 't' }), { llm: new MockLLM() });
+  await new Promise((r) => strict.server.listen(0, r));
+  const url = `ws://127.0.0.1:${strict.server.address().port}/ws`;
+  const opens = (headers) =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(url, { headers });
+      ws.on('open', () => (ws.close(), resolve(true)));
+      ws.on('error', () => resolve(false));
+    });
+  const console_ = console.error;
+  console.error = () => {};
+  assert.equal(await opens({}), false);
+  console.error = console_;
+  assert.equal(await opens({ 'x-twilio-signature': twilio.getExpectedTwilioSignature('t', 'wss://example.test/ws', {}) }), true);
+  strict.server.close();
+});
+
+test('end of session waits until the goodbye has been spoken', async () => {
+  const sent = [];
+  const relay = holdEndUntilSpoken((m) => sent.push(m.type), { settleMs: 5 });
+  relay.send({ type: 'text', token: 'Goodbye.', last: false });
+  relay.send({ type: 'text', token: '', last: true });
+  relay.send({ type: 'end' });
+  assert.deepEqual(sent, ['text', 'text']);
+  relay.received({ type: 'info', name: 'agentSpeaking', value: 'off' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(sent, ['text', 'text', 'end']);
+});
+
+test('end of session still happens if Twilio sends no speaking event', async () => {
+  const sent = [];
+  const relay = holdEndUntilSpoken((m) => sent.push(m.type), { msPerChar: 1, marginMs: 5 });
+  relay.send({ type: 'end' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(sent, ['end']);
 });

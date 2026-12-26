@@ -22,9 +22,9 @@ If Aigerim does not pick up, hangs up without taking it, or says she cannot, the
 
 - **Outbound alarm calls.** `POST /api/incidents` (what an incubator controller would call) places the call via Twilio.
 - **Real conversation.** Two interchangeable voice transports share one conversation engine:
-  - `mediastream` (default; needs an upgraded Twilio account): Twilio **Media Streams** carry raw 8 kHz audio both ways; Deepgram does speech-to-text and text-to-speech. The model's reply is split into sentences and each is synthesised as soon as it is complete, so the agent starts talking before the whole answer exists.
-  - `conversationrelay` (also needs an upgraded account): Twilio **ConversationRelay** handles speech and turn-taking.
-- **Barge-in.** The caller can interrupt at any time. Queued audio is flushed with Twilio's `clear`, the running turn is cancelled, and the history keeps only the sentences Twilio confirmed as played (via marks).
+  - `conversationrelay` (default): Twilio **ConversationRelay** does speech-to-text, text-to-speech and turn-taking. The model's reply is streamed to it token by token, so the agent starts talking before the whole answer exists.
+  - `mediastream`: Twilio **Media Streams** carry raw 8 kHz audio both ways and Deepgram does the speech, with the reply synthesised sentence by sentence.
+- **Barge-in.** The caller can interrupt at any time. Playback stops, the running turn is cancelled, and the history keeps only what Twilio reports as heard.
 - **Tools the agent can call:** `get_incident`, `get_recent_readings`, `list_affected_cohorts`, `acknowledge`, `escalate`, `log_note`, `end_call`.
 - **Escalation chain** driven by Twilio call-status callbacks (no answer, busy, failed, or hang-up without acknowledging). If the whole chain fails, it waits and walks it again (`ESCALATION_ROUNDS`), and only then marks the incident unreached.
 - **Never silent.** If the model has not answered within 1.2 seconds, or returns an error, a backup model is asked in parallel and the first answer wins. After two seconds the agent says "One moment". A model that still fails gets a spoken fallback (and a keypad hint) instead of dead air. If speech-to-text drops, it reconnects; if that fails, the agent says so and the keypad still works. Model text is cleaned for speech (no markdown, symbols or emoji).
@@ -49,10 +49,10 @@ Four synthetic scenarios: `temp_drop`, `co2_high`, `camera_gap`, `power_loss`.
                                    calls.create        │            ▲ status callbacks
                                                        ▼            │ (no-answer, completed…)
                                               ┌──────────────────────────┐
-   phone  ◀══ PSTN ══▶  Twilio Voice ◀═══════▶│  Media Streams + Deepgram│
-                                              │  (or ConversationRelay)  │
+   phone  ◀══ PSTN ══▶  Twilio Voice ◀═══════▶│  ConversationRelay       │
+                                              │  (or Media Streams)      │
                                               └───────┬──────────────────┘
-                                                      │ WebSocket /media  (audio, marks, clear, dtmf)
+                                                      │ WebSocket /ws  (text, interrupt, dtmf)
                                                       ▼
                                               ┌──────────────────────────┐
                                               │  CallSession             │──▶ Gemini (streaming + tool use)
@@ -68,19 +68,21 @@ Requires Node.js 22+.
 
 ```sh
 npm install
-npm test                 # 65 tests, no network or keys needed
+npm test                 # 68 tests, no network or keys needed
 npm run chat             # talk to the agent in your terminal (mock LLM if no API key)
 ```
 
 ### With real phone calls (upgraded Twilio account)
 
 1. Create a [Twilio](https://www.twilio.com/try-twilio) account, **upgrade it** (hackathon entrants can request a promo code, see the rules on Devpost) and get a voice number.
-2. Create a free [Deepgram](https://console.deepgram.com) account and an API key (it covers speech-to-text and text-to-speech).
+2. In the Twilio Console complete the ConversationRelay onboarding (it asks you to accept the AI/ML features addendum).
 3. Expose the server with a tunnel, for example `ngrok http 8080`, and note the https URL.
-4. `cp .env.example .env` and fill in the Twilio credentials, `PUBLIC_URL`, `DEEPGRAM_API_KEY`, `GEMINI_API_KEY` (free, from [Google AI Studio](https://aistudio.google.com/apikey)), your contacts, and the two secrets.
+4. `cp .env.example .env` and fill in the Twilio credentials, `PUBLIC_URL`, `GEMINI_API_KEY` (free, from [Google AI Studio](https://aistudio.google.com/apikey)), your contacts, and the two secrets.
 5. In the Twilio Console set the number's **Voice webhook** (HTTP POST) to `https://<PUBLIC_URL>/twiml/inbound`.
 6. `npm start`, then in a second terminal `npm run check`. It tests every key, the webhook and the verified numbers without placing a call, and says what is still wrong.
 7. Call the number. Or open `/` and use "Call me", or run `npm run simulate -- temp_drop INC-03`.
+
+To use `TRANSPORT=mediastream` instead, also set `DEEPGRAM_API_KEY` (from [Deepgram](https://console.deepgram.com)).
 
 **Free Gemini tier.** Google limits requests per minute per model (we saw 15 for Flash-Lite), so expect about one call at a time. It may also use the text sent to it to improve its products: do not say real names or patient details. Google's terms require the paid tier when the app is offered to users in the EEA, the UK or Switzerland. `LLM_MODE=claude` is available as an alternative.
 
@@ -99,8 +101,8 @@ A `Dockerfile` is included (`docker build -t incubator-watch . && docker run -p 
 | `POST /api/demo/call` | Public trigger. Body: `{to, passcode, scenario}`. Rate limited |
 | `POST /twiml/outbound`, `/twiml/inbound` | TwiML that opens the voice stream (signature-checked) |
 | `POST /twilio/status` | Call status callbacks (signature-checked) |
-| `WS /media` | Twilio Media Streams WebSocket (default transport) |
-| `WS /ws` | ConversationRelay WebSocket (`TRANSPORT=conversationrelay`) |
+| `WS /ws` | ConversationRelay WebSocket (default; Twilio signature checked) |
+| `WS /media` | Twilio Media Streams WebSocket (`TRANSPORT=mediastream`) |
 
 ## Tests
 

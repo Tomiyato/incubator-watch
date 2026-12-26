@@ -89,6 +89,9 @@ await section('Twilio', async () => {
   const client = twilio(accountSid, authToken);
   const account = await client.api.v2010.accounts(accountSid).fetch();
   ok(`signed in, account is ${account.status}, type ${account.type}`);
+  if (config.transport === 'conversationrelay') {
+    warn('ConversationRelay also needs its onboarding in the Twilio Console (AI/ML addendum); this cannot be checked from here');
+  }
 
   const [number] = await client.incomingPhoneNumbers.list({ phoneNumber, limit: 1 });
   if (!number) return fail(`${phoneNumber} is not a number on this account`);
